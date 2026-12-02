@@ -468,7 +468,7 @@ jobs:
       # apt requires a GPG key that sometimes fails to import.
       # ---------------------------------------------------------------------
       - name: Publish APKs to output release
-        if: always() && steps.collect.outputs.apk_count != '0' && steps.collect.outputs.apk_count != ''
+        if: success() && steps.collect.outputs.apk_count != '0' && steps.collect.outputs.apk_count != ''
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
