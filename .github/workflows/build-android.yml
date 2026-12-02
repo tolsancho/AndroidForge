@@ -368,6 +368,72 @@ jobs:
           cat "$GITHUB_WORKSPACE/collect.json"
 
       # ---------------------------------------------------------------------
+      # Step 12b: Sign APKs with permanent TS AutoReport key
+      # ---------------------------------------------------------------------
+      - name: Sign APKs with permanent keystore
+        if: steps.collect.outputs.apk_count != '0' && steps.collect.outputs.apk_count != ''
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APK_DIR: ${{ steps.collect.outputs.apk_directory }}
+        run: |
+          set -euo pipefail
+
+          echo "=== Preparing permanent signing key ==="
+
+          KEYSTORE_PATH="/tmp/tsautoreport-signing.jks"
+          SIGNED_COUNT=0
+
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner was not found"
+            exit 1
+          fi
+
+          echo "Found Android apksigner."
+
+          shopt -s nullglob
+          APK_FILES=("$APK_DIR"/*.apk)
+
+          if [ ${#APK_FILES[@]} -eq 0 ]; then
+            echo "::error::No APK files found for signing"
+            exit 1
+          fi
+
+          for APK in "${APK_FILES[@]}"; do
+            echo "Signing: $(basename "$APK")"
+
+            TEMP_APK="${APK}.signed"
+
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$TEMP_APK" \
+              "$APK"
+
+            "$APKSIGNER" verify --verbose "$TEMP_APK"
+
+            mv "$TEMP_APK" "$APK"
+            SIGNED_COUNT=$((SIGNED_COUNT + 1))
+
+            echo "Successfully signed: $(basename "$APK")"
+          done
+
+          echo "Signed APK files: $SIGNED_COUNT"
+          echo "Permanent signing completed."
+
+      # ---------------------------------------------------------------------
       # Step 13: Upload APK artifact
       # ---------------------------------------------------------------------
       - name: Upload APK artifact
