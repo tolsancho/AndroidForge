@@ -107,19 +107,35 @@ def main() -> int:
     # Filter build commands based on requested variant
     all_commands = toolchain.get("build_commands", [])
     prep_commands = toolchain.get("prep_commands", []) or []
+
     if args.variant != "auto":
-        # Filter by requested variant
         filtered = []
+
         for cmd in all_commands:
             cmd_str = " ".join(cmd).lower()
-            if args.variant == "debug" and "debug" in cmd_str:
-                filtered.append(cmd)
-            elif args.variant == "release" and "release" in cmd_str:
-                filtered.append(cmd)
-            elif args.variant == "bundle" and "bundle" in cmd_str:
-                filtered.append(cmd)
-        if filtered:
-            all_commands = filtered
+
+            if args.variant == "debug":
+                # Debug mode must produce an installable APK.
+                # Never fall back to bundleDebug (AAB).
+                if "debug" in cmd_str and "bundle" not in cmd_str:
+                    filtered.append(cmd)
+
+            elif args.variant == "release":
+                if "release" in cmd_str and "bundle" not in cmd_str:
+                    filtered.append(cmd)
+
+            elif args.variant == "bundle":
+                if "bundle" in cmd_str:
+                    filtered.append(cmd)
+
+        all_commands = filtered
+
+        if not all_commands:
+            print(
+                f"ERROR: No build commands found for variant '{args.variant}'",
+                flush=True
+            )
+            return 1
 
     # If we use gradlew, regenerate wrapper if missing
     if use_wrapper and project_type != "flutter":
