@@ -234,6 +234,15 @@ jobs:
             return "$status"
           }
 
+          # Helper: install SDK packages including preview/canary channels.
+          sdk_install_preview() {
+            local status=0
+            set +o pipefail
+            yes | sdkmanager --sdk_root="$ANDROID_HOME" --channel=3 "$@" || status=$?
+            set -o pipefail
+            return "$status"
+          }
+
           # Accept Android SDK licenses.
           echo "=== Accepting Android SDK licenses ==="
           sdk_install --licenses || true
@@ -253,7 +262,25 @@ jobs:
 
           if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
             echo "Installing Android SDK Platform $COMPILE_SDK"
-            sdk_install "platforms;android-$COMPILE_SDK"
+
+            if [ "$COMPILE_SDK" = "37" ]; then
+              echo "Android API 37 uses the android-37.0 SDK package name."
+              sdk_install_preview "platforms;android-37.0"
+
+              # Create the directory name expected by Gradle.
+              PLATFORM_37_DIR="$ANDROID_HOME/platforms/android-37.0"
+
+              if [ ! -f "$PLATFORM_37_DIR/android.jar" ]; then
+                echo "::error::Android SDK Platform 37.0 was not installed"
+                exit 1
+              fi
+
+              if [ ! -e "$PLATFORM_DIR" ]; then
+                ln -s "$PLATFORM_37_DIR" "$PLATFORM_DIR"
+              fi
+            else
+              sdk_install "platforms;android-$COMPILE_SDK"
+            fi
           fi
 
           # Verify that the platform was installed successfully.
