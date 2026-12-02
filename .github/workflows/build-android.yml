@@ -628,7 +628,7 @@ jobs:
       # Step 15: Upload build logs (always, for debugging)
       # ---------------------------------------------------------------------
       - name: Upload build logs
-        if: always()
+        if: always() && steps.extract.outputs.project_root != ''
         uses: actions/upload-artifact@v4
         with:
           name: AndroidForge-logs
