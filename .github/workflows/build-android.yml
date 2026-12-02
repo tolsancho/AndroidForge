@@ -225,8 +225,20 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-          sdkmanager --sdk_root="$ANDROID_HOME" --licenses </dev/null || true
+          # Helper: install SDK packages and safely handle the 'yes' pipe.
+          sdk_install() {
+            local status=0
+            set +o pipefail
+            yes | sdkmanager --sdk_root="$ANDROID_HOME" "$@" || status=$?
+            set -o pipefail
+            return "$status"
+          }
 
+          # Accept Android SDK licenses.
+          echo "=== Accepting Android SDK licenses ==="
+          sdk_install --licenses || true
+
+          # Detect compileSdk required by the project.
           COMPILE_SDK=$(python3 -c "import json; d=json.load(open('detection.json')); v=d.get('versions',{}).get('compile_sdk'); print(v if v else '')")
 
           echo "Detected compileSdk: $COMPILE_SDK"
@@ -236,15 +248,15 @@ jobs:
             exit 1
           fi
 
+          # Install the required Android platform if it is missing.
           PLATFORM_DIR="$ANDROID_HOME/platforms/android-$COMPILE_SDK"
 
           if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
             echo "Installing Android SDK Platform $COMPILE_SDK"
-
-            yes | sdkmanager --sdk_root="$ANDROID_HOME" \
-              "platforms;android-$COMPILE_SDK"
+            sdk_install "platforms;android-$COMPILE_SDK"
           fi
 
+          # Verify that the platform was installed successfully.
           if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
             echo "::error::Android SDK Platform $COMPILE_SDK installation failed: android.jar not found"
             exit 1
@@ -253,10 +265,11 @@ jobs:
           echo "Verified Android platform:"
           ls -lh "$PLATFORM_DIR/android.jar"
 
-          echo "=== Verify build-tools ==="
+          # Ensure platform-tools are installed.
+          echo "=== Installing platform-tools ==="
+          sdk_install "platform-tools"
 
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools"
-
+          # Verify build-tools directory exists.
           if [ ! -d "$ANDROID_HOME/build-tools" ]; then
             echo "::error::Android build-tools directory is missing"
             exit 1
@@ -265,17 +278,19 @@ jobs:
           echo "Installed build-tools:"
           ls -1 "$ANDROID_HOME/build-tools"
 
-          # Install NDK if the project uses native code
+          # Install NDK if the project uses native code.
           NEEDS_NDK="${{ steps.toolchain.outputs.needs_ndk }}"
           NDK_VER="${{ steps.toolchain.outputs.ndk_version }}"
 
           if [ "$NEEDS_NDK" = "true" ] || [ "${{ inputs.enable_ndk }}" = "true" ]; then
+
             if [ -n "$NDK_VER" ] && [ ! -d "$ANDROID_HOME/ndk/$NDK_VER" ]; then
               echo "Installing NDK $NDK_VER"
-              yes | sdkmanager --sdk_root="$ANDROID_HOME" "ndk;$NDK_VER"
+              sdk_install "ndk;$NDK_VER"
             fi
 
-            yes | sdkmanager --sdk_root="$ANDROID_HOME" "cmake;3.22.1"
+            echo "Installing CMake 3.22.1"
+            sdk_install "cmake;3.22.1"
           fi
 
           echo "=== Android SDK verification completed ==="
