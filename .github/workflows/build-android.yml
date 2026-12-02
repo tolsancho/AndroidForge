@@ -214,39 +214,71 @@ jobs:
           java -version
 
       # ---------------------------------------------------------------------
-      # Step 6: Install MISSING project-specific Android SDK components
-      # (Common platforms + build-tools are already in the Docker image —
-      # we only install what the project requires that ISN'T already there.)
+      # Step 6: Install and VERIFY required Android SDK components
       # ---------------------------------------------------------------------
       - name: Install missing Android SDK components
+        shell: bash
         run: |
-          # Determine what the project needs from detection.json + toolchain.json
+          set -euo pipefail
+
+          echo "=== Android SDK configuration ==="
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+          sdkmanager --sdk_root="$ANDROID_HOME" --licenses </dev/null || true
+
+          COMPILE_SDK=$(python3 -c "import json; d=json.load(open('detection.json')); v=d.get('versions',{}).get('compile_sdk'); print(v if v else '')")
+
+          echo "Detected compileSdk: $COMPILE_SDK"
+
+          if [ -z "$COMPILE_SDK" ]; then
+            echo "::error::compileSdk was not detected"
+            exit 1
+          fi
+
+          PLATFORM_DIR="$ANDROID_HOME/platforms/android-$COMPILE_SDK"
+
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            echo "Installing Android SDK Platform $COMPILE_SDK"
+
+            yes | sdkmanager --sdk_root="$ANDROID_HOME" \
+              "platforms;android-$COMPILE_SDK"
+          fi
+
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            echo "::error::Android SDK Platform $COMPILE_SDK installation failed: android.jar not found"
+            exit 1
+          fi
+
+          echo "Verified Android platform:"
+          ls -lh "$PLATFORM_DIR/android.jar"
+
+          echo "=== Verify build-tools ==="
+
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools"
+
+          if [ ! -d "$ANDROID_HOME/build-tools" ]; then
+            echo "::error::Android build-tools directory is missing"
+            exit 1
+          fi
+
+          echo "Installed build-tools:"
+          ls -1 "$ANDROID_HOME/build-tools"
+
+          # Install NDK if the project uses native code
           NEEDS_NDK="${{ steps.toolchain.outputs.needs_ndk }}"
           NDK_VER="${{ steps.toolchain.outputs.ndk_version }}"
-          COMPILE_SDK=$(python3 -c "import json; d=json.load(open('detection.json')); v=d.get('versions',{}).get('compile_sdk'); print(v if v else '')")
-          echo "Project compileSdk=$COMPILE_SDK"
-          # If the project's compileSdk isn't in our image, install it.
-          if [ -n "$COMPILE_SDK" ]; then
-            if [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]; then
-              echo "Installing missing platform: platforms;android-$COMPILE_SDK"
-              yes | sdkmanager "platforms;android-$COMPILE_SDK" || true
-            else
-              echo "✓ platforms;android-$COMPILE_SDK already present"
-            fi
-          fi
-          # Always make sure platform-tools + a default build-tools are present
-          # (the Docker image already has them, but this is a no-op safety check).
-          yes | sdkmanager "platform-tools" >/dev/null 2>&1 || true
-          # Install NDK if the project uses native code
-          if [ "$NEEDS_NDK" = "true" ] || [ "${{ github.event.inputs.enable_ndk }}" = "true" ]; then
+
+          if [ "$NEEDS_NDK" = "true" ] || [ "${{ inputs.enable_ndk }}" = "true" ]; then
             if [ -n "$NDK_VER" ] && [ ! -d "$ANDROID_HOME/ndk/$NDK_VER" ]; then
-              echo "Installing NDK: ndk;$NDK_VER"
-              yes | sdkmanager "ndk;$NDK_VER" || echo "WARNING: NDK install failed"
-            else
-              echo "✓ NDK $NDK_VER already present (or not specified)"
+              echo "Installing NDK $NDK_VER"
+              yes | sdkmanager --sdk_root="$ANDROID_HOME" "ndk;$NDK_VER"
             fi
-            yes | sdkmanager "cmake;3.22.1" >/dev/null 2>&1 || true
+
+            yes | sdkmanager --sdk_root="$ANDROID_HOME" "cmake;3.22.1"
           fi
+
+          echo "=== Android SDK verification completed ==="
 
       # ---------------------------------------------------------------------
       # Step 7: Switch Flutter version if the project needs a different one
